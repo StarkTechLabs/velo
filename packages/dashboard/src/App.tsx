@@ -1,4 +1,14 @@
-import { Download, Filter, Group, List, Plus, RefreshCcw, Search } from "lucide-react"
+import {
+  Copy,
+  Download,
+  FileSpreadsheet,
+  Filter,
+  Group,
+  List,
+  Plus,
+  RefreshCcw,
+  Search,
+} from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { HoursByProjectChart } from "@/components/charts/hours-by-project-chart"
@@ -11,6 +21,12 @@ import { FilterContainer } from "@/components/filter/filter-container"
 import { ProjectFilter } from "@/components/project-filter"
 import { TodayCard } from "@/components/today-card"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 
 import SearchBar from "@/components/search/bar"
 import { useDebounce } from "@/hooks/use-debounce"
@@ -18,6 +34,7 @@ import { toast } from "sonner"
 import { getInitialDateFilter, getInitialProjectFilter } from "@/lib/filter-storage"
 import { cn } from "@/lib/utils"
 import { ApiError, errorText, fetchCsv, fetchEvents, fetchHealth } from "@/lib/api"
+import { copyText, csvToSheetRows } from "@/lib/clipboard"
 import { downloadCSV } from "@/lib/download"
 import { versionsCompatible } from "@starktech/core/browser"
 
@@ -112,14 +129,16 @@ export default function App() {
     setIsGrouped((prev) => !prev)
   }
 
-  const handleExportCSV = async () => {
-    if (data.length === 0) {
-      toast.error("No data to export", {
-        description: "Please apply filters to get data before exporting.",
-      })
-      return
-    }
+  const ensureExportData = (): boolean => {
+    if (data.length > 0) return true
+    toast.error("No data to export", {
+      description: "Please apply filters to get data before exporting.",
+    })
+    return false
+  }
 
+  const handleExportCSV = async () => {
+    if (!ensureExportData()) return
     try {
       const csvContent = await fetchCsv(currentQuery())
       const timestamp = new Date().toISOString().split("T")[0]
@@ -130,6 +149,29 @@ export default function App() {
     } catch (error) {
       console.error("Export failed:", error)
       toast.error("Export failed", { description: errorText(error) })
+    }
+  }
+
+  const handleCopyToClipboard = async () => {
+    if (!ensureExportData()) return
+    // Start the clipboard write before awaiting the fetch so the click still counts as the
+    // user gesture (Safari), and paste without headers, tab-separated, for spreadsheets.
+    const rows = fetchCsv(currentQuery()).then(csvToSheetRows)
+    try {
+      await copyText(rows)
+      const text = await rows
+      const count = text ? text.split("\n").length : 0
+      toast.success("Copied to clipboard", {
+        description: `${count} row${count === 1 ? "" : "s"} ready to paste into a spreadsheet`,
+      })
+    } catch (error) {
+      console.error("Copy failed:", error)
+      // A failed fetch rejects both; report the fetch's reason rather than the clipboard's.
+      const reason = await rows.then(
+        () => error,
+        (fetchError: unknown) => fetchError,
+      )
+      toast.error("Copy failed", { description: errorText(reason) })
     }
   }
 
@@ -201,14 +243,27 @@ export default function App() {
               >
                 <RefreshCcw className="text-primary" />
               </Button>
-              <Button
-                variant="icon"
-                onClick={handleExportCSV}
-                className="bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg shadow-md transition-all duration-200 hover:shadow-lg"
-                title="Export to CSV"
-              >
-                <Download className="text-primary" />
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="icon"
+                    className="bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg shadow-md transition-all duration-200 hover:shadow-lg"
+                    title="Export"
+                  >
+                    <Download className="text-primary" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="bg-gray-900">
+                  <DropdownMenuItem onSelect={handleCopyToClipboard}>
+                    <Copy className="mr-2 h-4 w-4" />
+                    Copy to clipboard
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={handleExportCSV}>
+                    <FileSpreadsheet className="mr-2 h-4 w-4" />
+                    Download CSV
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </div>
